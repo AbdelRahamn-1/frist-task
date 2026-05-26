@@ -1,19 +1,55 @@
+import 'dart:convert';
 import 'package:flip_card/flip_card.dart';
 import 'package:flutter/material.dart';
+import 'package:frist_task/core/storage/local_storage.dart';
 import 'package:frist_task/core/widget/card_widget.dart';
 import 'package:frist_task/core/widget/qualist.dart';
 import 'package:frist_task/intro/fristscreen.dart';
 
-class history extends StatefulWidget {
-  const history({super.key});
+class History extends StatefulWidget {
+  const History({super.key});
 
   @override
-  State<history> createState() => _historyState();
+  State<History> createState() => _HistoryState();
 }
 
-class _historyState extends State<history> {
+class _HistoryState extends State<History> {
   final PageController _pageController = PageController();
   int currentPage = 0;
+
+  List<Map<String, String>> localHistoryQA = [];
+
+  final TextEditingController questionController = TextEditingController();
+  final TextEditingController answerController = TextEditingController();
+
+  // ── Storage helpers ──────────────────────────────────────────────────────
+
+  void _persistCards() {
+    final encoded = jsonEncode(localHistoryQA);
+    LocalStorage.cachdata("history_cards", encoded);
+  }
+
+  List<Map<String, String>> _loadCards() {
+    final raw = LocalStorage.getdata("history_cards");
+    if (raw != null && raw.isNotEmpty) {
+      final List decoded = jsonDecode(raw);
+      return decoded.map((e) => Map<String, String>.from(e)).toList();
+    }
+    // First launch — seed with defaults and persist them.
+    final defaults = List<Map<String, String>>.from(historyQA);
+    LocalStorage.cachdata("history_cards", jsonEncode(defaults));
+    return defaults;
+  }
+
+  // ────────────────────────────────────────────────────────────────────────
+
+  @override
+  void initState() {
+    super.initState();
+    LocalStorage.init();
+    localHistoryQA = _loadCards();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -37,6 +73,18 @@ class _historyState extends State<history> {
               );
             },
           ),
+          IconButton(
+            icon: const Icon(Icons.add),
+            onPressed: _showAddDialog,
+          ),
+          IconButton(
+            icon: const Icon(Icons.delete),
+            onPressed: () {
+              if (localHistoryQA.isNotEmpty) {
+                _showDeleteDialog(currentPage);
+              }
+            },
+          ),
         ],
       ),
       body: Column(
@@ -45,29 +93,30 @@ class _historyState extends State<history> {
             child: PageView.builder(
               controller: _pageController,
               scrollDirection: Axis.horizontal,
-              itemCount: historyQA.length,
+              itemCount: localHistoryQA.length,
               pageSnapping: true,
               onPageChanged: (index) {
-                setState(() {
-                  currentPage = index;
-                });
+                setState(() => currentPage = index);
               },
               itemBuilder: (context, index) {
-                return Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 20,
-                  ),
-                  child: FlipCard(
-                    speed: 600,
-                    direction: FlipDirection.HORIZONTAL,
-                    front: CardWidget(
-                      text: historyQA[index]["question"]!,
-                      color: Colors.blue,
+                return GestureDetector(
+                  onLongPress: () => _showDeleteDialog(index),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 20,
                     ),
-                    back: CardWidget(
-                      text: historyQA[index]["answer"]!,
-                      color: Colors.green,
+                    child: FlipCard(
+                      speed: 600,
+                      direction: FlipDirection.HORIZONTAL,
+                      front: CardWidget(
+                        text: localHistoryQA[index]["question"]!,
+                        color: Colors.blue,
+                      ),
+                      back: CardWidget(
+                        text: localHistoryQA[index]["answer"]!,
+                        color: Colors.green,
+                      ),
                     ),
                   ),
                 );
@@ -91,7 +140,7 @@ class _historyState extends State<history> {
                   },
                 ),
                 Text(
-                  "${currentPage + 1} / ${historyQA.length}",
+                  "${currentPage + 1} / ${localHistoryQA.length}",
                   style: const TextStyle(
                     fontSize: 22,
                     fontWeight: FontWeight.bold,
@@ -100,7 +149,7 @@ class _historyState extends State<history> {
                 IconButton(
                   icon: const Icon(Icons.arrow_forward, size: 40),
                   onPressed: () {
-                    if (currentPage < historyQA.length - 1) {
+                    if (currentPage < localHistoryQA.length - 1) {
                       _pageController.nextPage(
                         duration: const Duration(milliseconds: 500),
                         curve: Curves.easeInOut,
@@ -110,6 +159,98 @@ class _historyState extends State<history> {
                 ),
               ],
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ── Dialogs ──────────────────────────────────────────────────────────────
+
+  void _showAddDialog() {
+    showDialog(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text("Add New Question"),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: questionController,
+              decoration: const InputDecoration(labelText: "Question"),
+            ),
+            TextField(
+              controller: answerController,
+              decoration: const InputDecoration(labelText: "Answer"),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text("Cancel"),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              if (questionController.text.isEmpty ||
+                  answerController.text.isEmpty) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text("⚠️ Cannot add empty question!"),
+                    backgroundColor: Colors.red,
+                  ),
+                );
+              } else {
+                setState(() {
+                  localHistoryQA.add({
+                    "question": questionController.text,
+                    "answer": answerController.text,
+                  });
+                  _persistCards(); // ✅ save whole list
+                  questionController.clear();
+                  answerController.clear();
+                });
+                Navigator.pop(context);
+              }
+            },
+            child: const Text("Add"),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showDeleteDialog(int index) {
+    showDialog(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text("Confirm Delete"),
+        content: Text(
+          "Are you sure you want to delete:\n\n${localHistoryQA[index]["question"]}",
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text("Cancel"),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              setState(() {
+                localHistoryQA.removeAt(index);
+                _persistCards(); // ✅ save whole list — deletion is permanent
+                if (currentPage > 0) currentPage--;
+              });
+              Navigator.pop(context);
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text("✅ Question deleted successfully"),
+                    backgroundColor: Colors.green,
+                  ),
+                );
+              }
+            },
+            child: const Text("Delete"),
           ),
         ],
       ),
